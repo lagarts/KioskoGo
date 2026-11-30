@@ -313,7 +313,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   status TEXT NOT NULL DEFAULT 'trial' CHECK (status IN ('trial', 'active', 'past_due', 'expired', 'cancelled', 'blocked')),
   plan TEXT NOT NULL DEFAULT 'free_trial' CHECK (plan IN ('free_trial', 'monthly')),
   trial_start TIMESTAMPTZ DEFAULT NOW(),
-  trial_end TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '3 months'),
+  trial_end TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '30 days'),
   payment_provider TEXT CHECK (payment_provider IN ('mercadopago', 'paypal')),
   payment_id TEXT,
   current_period_start TIMESTAMPTZ,
