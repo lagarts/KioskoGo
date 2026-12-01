@@ -12,6 +12,7 @@ import {
   type AdminUserRow,
 } from '../../services/admin.service';
 import { formatDate } from '../../utils/format';
+import { getDiasRestantesTrial } from '../../utils/trial';
 
 const statusLabels: Record<string, { label: string; variant: 'success' | 'warning' | 'danger' | 'info' }> = {
   trial: { label: 'Prueba', variant: 'warning' },
@@ -31,7 +32,7 @@ function timeLeftCell(u: AdminUserRow): ReactNode {
     return <span className="text-green-400 font-semibold">Ilimitado</span>;
   }
   if (u.trial_ends_at) {
-    const days = u.days_left ?? 0;
+    const days = getDiasRestantesTrial({ trial_end: u.trial_ends_at, created_at: u.registered_at }) ?? 0;
     const cls = days <= 0 ? 'text-red-400' : days <= 15 ? 'text-yellow-400' : 'text-white';
     return (
       <span className={cls}>
@@ -117,7 +118,11 @@ export function AdminPage() {
 
   const inTrial = users.filter((u) => u.sub_status === 'trial').length;
   const forever = users.filter(isForever).length;
-  const expired = users.filter((u) => u.days_left === 0 || u.sub_status === 'expired').length;
+  const expired = users.filter(
+    (u) =>
+      getDiasRestantesTrial({ trial_end: u.trial_ends_at, created_at: u.registered_at }) === 0 ||
+      u.sub_status === 'expired'
+  ).length;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">

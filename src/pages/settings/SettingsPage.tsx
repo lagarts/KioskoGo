@@ -23,6 +23,8 @@ import {
   type BusinessInput,
 } from '../../services/business.service';
 import { formatDate } from '../../utils/format';
+import { getDiasRestantesTrial } from '../../utils/trial';
+import { supabase } from '../../lib/supabase';
 import { displayUserEmail } from '../../lib/username';
 import { PayPalButton } from '../../components/PayPalButton';
 import { MPButton } from '../../components/MPButton';
@@ -295,22 +297,24 @@ function HardwareSection() {
   );
 }
 
+type PagoResultado = { tipo: 'exito' | 'error'; mensaje: string };
+
 function SubscriptionSection() {
   const { user } = useAuth();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [trialDaysLeft, setTrialDaysLeft] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [pagoResultado, setPagoResultado] = useState<PagoResultado | null>(null);
+  const [pagoVerificando, setPagoVerificando] = useState(false);
+  const [pagoPaymentId, setPagoPaymentId] = useState<string | null>(null);
 
   const loadSubscription = useCallback(async () => {
     if (!user?.business_id) return;
     try {
       const sub = await getSubscription(user.business_id);
       setSubscription(sub);
-      if (sub?.trial_end) {
-        const diff = new Date(sub.trial_end).getTime() - Date.now();
-        setTrialDaysLeft(Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24))));
-      }
+      setTrialDaysLeft(sub ? getDiasRestantesTrial(sub) : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error cargando suscripción');
     } finally {
@@ -318,9 +322,60 @@ function SubscriptionSection() {
     }
   }, [user?.business_id]);
 
+  // Verificación SERVER-SIDE: consulta el estado REAL del pago contra la API de
+  // Mercado Pago y activa solo si está aprobado. Nunca confía en el redirect.
+  const verificarPago = useCallback(
+    async (paymentId: string) => {
+      setPagoVerificando(true);
+      setPagoResultado(null);
+      try {
+        const { data, error: fnError } = await supabase.functions.invoke('mp-activar', {
+          body: { payment_id: paymentId },
+        });
+        if (fnError) throw new Error(fnError.message ?? 'No se pudo verificar el pago');
+        if (data?.activado) {
+          setPagoResultado({ tipo: 'exito', mensaje: '¡Pago verificado! Tu suscripción está activa.' });
+          await loadSubscription();
+        } else {
+          setPagoResultado({
+            tipo: 'error',
+            mensaje:
+              data?.motivo ??
+              'No se pudo verificar el pago. Si ya pagaste, contactá con soporte.',
+          });
+        }
+      } catch (err) {
+        setPagoResultado({
+          tipo: 'error',
+          mensaje: err instanceof Error ? err.message : 'Error verificando el pago',
+        });
+      } finally {
+        setPagoVerificando(false);
+      }
+    },
+    [loadSubscription]
+  );
+
   useEffect(() => {
     void loadSubscription();
   }, [loadSubscription]);
+
+  // Al volver del checkout de Mercado Pago: verificar el pago y limpiar la URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentId = params.get('payment_id') ?? params.get('collection_id');
+    if (!paymentId) return;
+    setPagoPaymentId(paymentId);
+    params.delete('payment_id');
+    params.delete('collection_id');
+    params.delete('collection_status');
+    params.delete('status');
+    params.delete('external_reference');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+    void verificarPago(paymentId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const statusLabels: Record<string, { label: string; variant: 'success' | 'warning' | 'danger' | 'info' }> = {
     trial: { label: 'Período de prueba', variant: 'warning' },
@@ -334,6 +389,31 @@ function SubscriptionSection() {
   return (
     <div className="space-y-4">
       <h2 className="text-xl font-bold text-white">Suscripción</h2>
+      {pagoVerificando && !pagoResultado && (
+        <div className="text-sm px-4 py-3 rounded-lg bg-surface-800 border border-surface-700 text-surface-300">
+          Verificando el pago con Mercado Pago...
+        </div>
+      )}
+      {pagoResultado && (
+        <div
+          className={`text-sm px-4 py-3 rounded-lg flex items-start justify-between gap-3 ${
+            pagoResultado.tipo === 'exito'
+              ? 'bg-green-900/30 border border-green-800 text-green-400'
+              : 'bg-red-900/30 border border-red-800 text-red-400'
+          }`}
+        >
+          <span>{pagoResultado.mensaje}</span>
+          {pagoResultado.tipo === 'error' && pagoPaymentId && (
+            <button
+              onClick={() => void verificarPago(pagoPaymentId)}
+              disabled={pagoVerificando}
+              className="underline font-semibold whitespace-nowrap disabled:opacity-50"
+            >
+              {pagoVerificando ? 'Verificando...' : 'Reintentar'}
+            </button>
+          )}
+        </div>
+      )}
       {loading && <p className="text-sm text-surface-400">Cargando suscripción...</p>}
       {error && (
         <div className="bg-red-900/30 border border-red-800 text-red-400 text-sm px-4 py-3 rounded-lg">
@@ -506,7 +586,14 @@ function UsersSection() {
 }
 
 export function SettingsPage() {
-  const [activeSection, setActiveSection] = useState<SettingsSection>('business');
+  // Si volviste del checkout de Mercado Pago (llega payment_id/collection_id),
+  // abrir directo la sección Suscripción.
+  const [activeSection, setActiveSection] = useState<SettingsSection>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('payment_id') || params.get('collection_id')
+      ? 'subscription'
+      : 'business';
+  });
 
   const renderSection = () => {
     switch (activeSection) {

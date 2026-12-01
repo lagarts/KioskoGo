@@ -1,4 +1,5 @@
 import type { Subscription } from '../types';
+import { isTrialVencido, getVencimientoTrial } from './trial';
 
 export interface SubscriptionAccess {
   blocked: boolean;
@@ -32,11 +33,12 @@ export function checkSubscriptionAccess(sub: Subscription | null): SubscriptionA
   }
 
   if (sub.status === 'trial') {
-    if (sub.trial_end && new Date(sub.trial_end).getTime() < Date.now()) {
+    if (isTrialVencido(sub)) {
+      const venc = getVencimientoTrial(sub);
       return {
         blocked: true,
         reason: 'Período de prueba terminado',
-        detail: `El período de prueba venció el ${new Date(sub.trial_end).toLocaleDateString('es-AR')}.`,
+        detail: `El período de prueba venció el ${venc ? venc.toLocaleDateString('es-AR') : ''}.`,
       };
     }
     return { blocked: false, reason: '' };

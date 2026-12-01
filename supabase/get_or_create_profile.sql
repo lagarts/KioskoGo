@@ -60,8 +60,10 @@ BEGIN
     INSERT INTO warehouses (name, is_default, business_id)
     VALUES ('Local', true, v_business_id);
 
-    INSERT INTO subscriptions (business_id)
-    VALUES (v_business_id);
+    -- Trial de 30 días (1 mes) para cuentas nuevas.
+    -- (usuarios existentes: sus trial_end ya guardados no se tocan)
+    INSERT INTO subscriptions (business_id, trial_start, trial_end)
+    VALUES (v_business_id, NOW(), NOW() + INTERVAL '30 days');
   END IF;
 
   RETURN NEXT v_profile;
